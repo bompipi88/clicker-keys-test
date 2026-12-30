@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clicker Key Tester</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: light-dark(#f3f5f4, #131817);
+    --panel: light-dark(#ffffff, #1c2322);
+    --text: light-dark(#17211f, #e8eeec);
+    --muted: light-dark(#5a6865, #9aaba7);
+    --line: light-dark(#d5dcda, #33403d);
+    --accent: light-dark(#0b6b57, #5fd0b3);
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, sans-serif; }
+  main { max-width: 860px; margin: 0 auto; padding: 32px 16px 64px; }
+  h1 { font-size: 1.6rem; line-height: 1.2; margin: 0 0 4px; }
+  h2 { font-size: 1.1rem; margin: 0; }
+  p { margin: 0; }
+  .muted { color: var(--muted); }
+  code, pre, .key { font-family: var(--mono); }
+  section { margin-top: 36px; }
+  .head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+  #stage {
+    margin-top: 20px; padding: 28px 20px; min-height: 230px; text-align: center;
+    display: flex; flex-direction: column; justify-content: center; gap: 10px;
+    background: var(--panel); border: 2px solid var(--line); border-radius: 14px;
+    user-select: none; -webkit-user-select: none; touch-action: manipulation;
+  }
+  #stage.down { border-color: var(--accent); }
+  #stage.paused { border-style: dashed; }
+  #lastKey { font: 600 clamp(2rem, 9vw, 4rem)/1.15 var(--mono); overflow-wrap: anywhere; }
+  #stage.empty #lastKey { font: 600 1.5rem/1.3 system-ui, sans-serif; }
+  #lastDetail { font-family: var(--mono); font-size: .9rem; overflow-wrap: anywhere; }
+  button { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 7px 14px; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .scroll { overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+  #logWrap { max-height: 320px; }
+  table { width: 100%; border-collapse: collapse; font-size: .92rem; }
+  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  tr:last-child td { border-bottom: 0; }
+  th { color: var(--muted); font-weight: 500; }
+  td.key { font-weight: 600; }
+  td input { font: inherit; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; width: 170px; }
+  pre { margin: 0; padding: 14px; font-size: .85rem; }
+  ul { margin: 10px 0 0; padding-left: 20px; }
+  li { margin-bottom: 8px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Clicker Key Tester</h1>
+  <p class="muted">Pair the clicker in your device's Bluetooth settings, keep this page in front, then press each button.</p>
+
+  <div id="stage" class="empty">
+    <div id="lastKey">Press a clicker button</div>
+    <div id="lastDetail" class="muted" aria-live="polite">The key it sends will appear here</div>
+  </div>
+
+  <section>
+    <div class="head">
+      <h2>Button mapping</h2>
+      <div><button id="pause" type="button">Pause</button> <button id="clear" type="button">Clear</button></div>
+    </div>
+    <div class="scroll"><table>
+      <thead><tr><th>Clicker button</th><th>e.key</th><th>e.code</th><th>keyCode</th><th>Presses</th></tr></thead>
+      <tbody id="mapping"></tbody>
+    </table></div>
+  </section>
+
+  <section>
+    <div class="head"><h2>Code for these keys</h2><button id="copy" type="button">Copy</button></div>
+    <div class="scroll"><pre id="snippet"></pre></div>
+  </section>
+
+  <section>
+    <div class="head"><h2>Event log</h2></div>
+    <div class="scroll" id="logWrap"><table>
+      <thead><tr><th>Time</th><th>Event</th><th>Key</th><th>e.code</th><th>Detail</th></tr></thead>
+      <tbody id="log"></tbody>
+    </table></div>
+  </section>
+
+  <section>
+    <h2>Nothing showing up?</h2>
+    <ul>
+      <li>Click or tap this page once so it has focus, and check that the clicker is still connected.</li>
+      <li><strong>Camera shutter remotes</strong> usually send Volume Up. Many phones and computers handle volume keys themselves, so the browser never sees them. If the volume changes when you press, that is the key.</li>
+      <li><strong>Play/pause and track buttons</strong> may be taken by a media app. Close other players and try again.</li>
+      <li>Some clickers act as a <strong>mouse</strong>. Keep the pointer over the large box above while pressing; clicks and scrolling there are recorded.</li>
+      <li>Some clickers have a mode switch, or need their own app or USB receiver. Try another mode or device.</li>
+    </ul>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const STORE = 'clicker-key-tester';
+const MODIFIERS = ['Control', 'Shift', 'Alt', 'Meta'];
+const MAX_LOG = 200;
+
+let mapping = [];
+let paused = false;
+const held = new Map(); // key signature -> time pressed
+
+try { mapping = JSON.parse(localStorage.getItem(STORE)) || []; } catch { /* storage unavailable */ }
+
+function save() {
+  try { localStorage.setItem(STORE, JSON.stringify(mapping)); } catch { /* storage unavailable */ }
+}
+
+const show = (key) => key === ' ' ? 'Space' : key || '(empty)';
+
+function comboName(e) {
+  const mods = [['ctrlKey', 'Control'], ['altKey', 'Alt'], ['shiftKey', 'Shift'], ['metaKey', 'Meta']]
+    .filter(([flag, name]) => e[flag] && e.key !== name).map(([, name]) => name);
+  return [...mods, show(e.key)].join(' + ');
+}
+
+function addRow(body, values) {
+  const row = document.createElement('tr');
+  for (const value of values) {
+    const cell = document.createElement('td');
+    cell.append(value);
+    row.append(cell);
+  }
+  body.append(row);
+  return row;
+}
+
+function emptyRow(body, text) {
+  const row = addRow(body, [text]);
+  row.className = 'muted';
+  row.firstChild.colSpan = 5;
+}
+
+function renderMapping() {
+  const body = $('mapping');
+  body.replaceChildren();
+  mapping.forEach((item, i) => {
+    const input = document.createElement('input');
+    input.value = item.label;
+    input.placeholder = `Button ${i + 1}`;
+    input.setAttribute('aria-label', `Name for the button that sends ${item.name}`);
+    input.addEventListener('input', () => { item.label = input.value; save(); });
+    const row = addRow(body, [input, item.name, item.code || '-', String(item.keyCode ?? '-'), String(item.count)]);
+    row.children[1].className = 'key';
+  });
+  if (!mapping.length) emptyRow(body, 'Each different button you press is added here, and you can name it.');
+  renderSnippet();
+}
+
+function renderSnippet() {
+  const keys = [...new Set(mapping
+    .filter((m) => m.type === 'key' && m.key && m.key !== 'Unidentified' && !MODIFIERS.includes(m.key))
+    .map((m) => m.key))];
+  $('copy').disabled = !keys.length;
+  $('snippet').textContent = !keys.length ? '// Press a clicker button to generate this code' :
+`document.addEventListener('keydown', (e) => {
+  if (${JSON.stringify(keys)}.includes(e.key)) {
+    e.preventDefault();
+    if (!e.repeat) document.getElementById('myButton').click();
+  }
+});`;
+}
+
+function log(event, name, code, detail) {
+  const body = $('log');
+  if (body.firstChild?.className === 'muted') body.replaceChildren();
+  const row = addRow(body, [new Date().toLocaleTimeString(), event, name, code || '-', detail]);
+  row.children[2].className = 'key';
+  body.prepend(row);
+  while (body.children.length > MAX_LOG) body.lastChild.remove();
+}
+
+function record(item) {
+  const existing = mapping.find((m) => m.type === item.type && m.name === item.name && m.code === item.code);
+  if (existing) existing.count++;
+  else mapping.push({ ...item, label: '', count: 1 });
+  save();
+  renderMapping();
+  $('stage').classList.remove('empty');
+  $('lastKey').textContent = item.name;
+  $('lastDetail').textContent = item.type === 'key'
+    ? `key: "${item.key}"   code: "${item.code}"   keyCode: ${item.keyCode}`
+    : 'This clicker is acting as a mouse or touch device';
+}
+
+const typing = (e) => e.target instanceof HTMLInputElement;
+const signature = (e) => e.code || e.key;
+
+// Block the key's normal action (scrolling, changing page), but leave Tab,
+// and any control reached with it, usable from a keyboard.
+function block(e) {
+  if (e.key !== 'Tab' && !(e.target instanceof HTMLButtonElement)) e.preventDefault();
+}
+
+window.addEventListener('keydown', (e) => {
+  if (typing(e)) { if (e.key === 'Enter') e.target.blur(); return; }
+  if (paused) return;
+  console.log('keydown', e.key, e.code, e.keyCode);
+  block(e);
+  const name = comboName(e);
+  $('stage').classList.add('down');
+  if (e.repeat) { log('keydown', name, e.code, 'repeat (held down)'); return; }
+  held.set(signature(e), performance.now());
+  record({ type: 'key', name, key: e.key, code: e.code, keyCode: e.keyCode });
+  log('keydown', name, e.code, `keyCode ${e.keyCode}`);
+}, true);
+
+window.addEventListener('keyup', (e) => {
+  const start = held.get(signature(e));
+  held.delete(signature(e));
+  if (!held.size) $('stage').classList.remove('down');
+  if (paused || typing(e)) return;
+  // Some systems report only the release of a media or volume key.
+  if (start === undefined) {
+    if (e.key === 'Tab' || e.key === 'Enter' || MODIFIERS.includes(e.key)) return;
+    record({ type: 'key', name: comboName(e), key: e.key, code: e.code, keyCode: e.keyCode });
+  }
+  block(e);
+  log('keyup', comboName(e), e.code, start === undefined ? 'release only' : `held ${Math.round(performance.now() - start)} ms`);
+}, true);
+
+window.addEventListener('blur', () => { held.clear(); $('stage').classList.remove('down'); });
+
+// Clickers that act as a mouse
+const stage = $('stage');
+stage.addEventListener('pointerdown', (e) => {
+  if (paused) return;
+  const name = e.pointerType === 'touch' ? 'Touch'
+    : `Mouse ${['left', 'middle', 'right', 'back', 'forward'][e.button] ?? e.button}`;
+  record({ type: 'pointer', name, code: '' });
+  log('pointerdown', name, '', e.pointerType);
+});
+stage.addEventListener('contextmenu', (e) => { if (!paused) e.preventDefault(); });
+let lastWheel = -Infinity;
+stage.addEventListener('wheel', (e) => {
+  const gap = performance.now() - lastWheel;
+  lastWheel = performance.now();
+  if (paused || gap < 250 || !e.deltaY) return; // one entry per scroll gesture
+  const name = e.deltaY > 0 ? 'Scroll down' : 'Scroll up';
+  record({ type: 'pointer', name, code: '' });
+  log('wheel', name, '', `deltaY ${Math.round(e.deltaY)}`);
+}, { passive: true });
+
+// After a mouse click, drop focus so a clicker's Enter or Space cannot press the button again.
+document.addEventListener('click', (e) => { if (e.detail && e.target instanceof HTMLButtonElement) e.target.blur(); });
+
+$('pause').addEventListener('click', () => {
+  paused = !paused;
+  $('pause').textContent = paused ? 'Resume' : 'Pause';
+  stage.classList.toggle('paused', paused);
+  resetStage();
+});
+
+function resetStage() {
+  stage.classList.remove('down');
+  stage.classList.add('empty');
+  $('lastKey').textContent = paused ? 'Paused' : 'Press a clicker button';
+  $('lastDetail').textContent = paused ? 'Choose Resume to record again' : 'The key it sends will appear here';
+}
+
+function clearLog() {
+  $('log').replaceChildren();
+  emptyRow($('log'), 'Every press and release is listed here, newest first.');
+}
+
+$('clear').addEventListener('click', () => {
+  mapping = [];
+  held.clear();
+  save();
+  renderMapping();
+  clearLog();
+  resetStage();
+});
+
+$('copy').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText($('snippet').textContent);
+    $('copy').textContent = 'Copied';
+  } catch {
+    getSelection().selectAllChildren($('snippet'));
+    $('copy').textContent = 'Selected, copy manually';
+  }
+  setTimeout(() => { $('copy').textContent = 'Copy'; }, 1800);
+});
+
+renderMapping();
+clearLog();
+</script>
+</body>
+</html>
